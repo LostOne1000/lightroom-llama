@@ -15,6 +15,8 @@ local LrPathUtils = import 'LrPathUtils'
 
 -- Load shared utilities (includes logger, model constant, JSON loader, shared functions)
 local Common = (assert(loadfile(LrPathUtils.child(_PLUGIN.path, "Common.lua"))))()
+-- Pure-Lua title composition shared with the single-photo dialog.
+local TitleFormatter = (assert(loadfile(LrPathUtils.child(_PLUGIN.path, "TitleFormatter.lua"))))()
 
 --------------------------------------------------------------------------------
 -- Batch processing results display
@@ -86,6 +88,8 @@ local function showBatchDialog(selectedPhotos)
         props.generateTitle = prefs.batchGenerateTitle ~= false -- Default to true
         props.generateCaption = prefs.batchGenerateCaption ~= false -- Default to true
         props.generateKeywords = prefs.batchGenerateKeywords ~= false -- Default to true
+        props.useSeriesTitle = prefs.useSeriesTitle and true or false
+        props.seriesTitle = prefs.seriesTitle or ""
         props.serverHost = prefs.ollamaServerHost or Common.defaultServerHost
         props.status = "Ready"
         props.statusColor = LrColor(0.149, 0.616, 0.412)
@@ -145,6 +149,20 @@ local function showBatchDialog(selectedPhotos)
                 f:spacer{height = 5},
 
                 f:checkbox{title = "Keywords", value = LrView.bind("generateKeywords")},
+                f:spacer{height = 10},
+
+                f:checkbox{
+                    title = "Use series title",
+                    value = LrView.bind("useSeriesTitle"),
+                    enabled = LrView.bind("generateTitle")
+                },
+                f:spacer{height = 5},
+
+                f:edit_field{
+                    value = LrView.bind("seriesTitle"),
+                    width = 400,
+                    enabled = LrView.bind("generateTitle")
+                },
                 f:spacer{height = 20},
 
                 f:separator{width = 400},
@@ -231,6 +249,23 @@ local function showBatchDialog(selectedPhotos)
             prefs.batchGenerateKeywords = props.generateKeywords
             prefs.batchSelectedModel = props.selectedModel
 
+            -- Series title applies only when title generation is enabled.
+            -- Validate before any processing; abort without writing if empty.
+            local seriesEnabled = props.generateTitle and props.useSeriesTitle and true or false
+            local trimmedSeries = TitleFormatter.normalize(props.seriesTitle)
+            if seriesEnabled and trimmedSeries == "" then
+                LrDialogs.message(
+                    "Series Title Required",
+                    "A series title is required when 'Use series title' is enabled.",
+                    "warning"
+                )
+                return
+            end
+
+            -- Share series preferences with the single-photo dialog
+            prefs.useSeriesTitle = props.useSeriesTitle and true or false
+            prefs.seriesTitle = trimmedSeries
+
             -- Validate host after dialog closes but before processing starts.
             -- If invalid, return early — processing is aborted entirely.
             local ok, validatedHost = Common.validateServerHost(props.serverHost)
@@ -252,7 +287,9 @@ local function showBatchDialog(selectedPhotos)
                 generateTitle = props.generateTitle,
                 generateCaption = props.generateCaption,
                 generateKeywords = props.generateKeywords,
-                selectedModel = props.selectedModel
+                selectedModel = props.selectedModel,
+                useSeriesTitle = seriesEnabled,
+                seriesTitle = trimmedSeries
             }
 
             -- Process with progress scope
@@ -294,9 +331,15 @@ local function showBatchDialog(selectedPhotos)
                     end
 
                     if not shouldSkip then
-                        -- Get current metadata
+                        -- Get current metadata; exclude a recognized series
+                        -- prefix so it is not echoed back by the model
+                        local currentTitle = photo:getFormattedMetadata('title') or ""
+                        if settings.useSeriesTitle then
+                            currentTitle = TitleFormatter.stripSeriesPrefix(
+                                currentTitle, settings.seriesTitle, true)
+                        end
                         local currentData = {
-                            title = photo:getFormattedMetadata('title') or "",
+                            title = currentTitle,
                             caption = photo:getFormattedMetadata('caption') or ""
                         }
 
@@ -331,7 +374,12 @@ local function showBatchDialog(selectedPhotos)
                         local photo = result.photo
 
                         if settings.generateTitle and apiResponse.title then
-                            photo:setRawMetadata("title", apiResponse.title)
+                            local finalTitle = apiResponse.title
+                            if settings.useSeriesTitle then
+                                finalTitle = TitleFormatter.compose(
+                                    apiResponse.title, settings.seriesTitle, true)
+                            end
+                            photo:setRawMetadata("title", finalTitle)
                         end
                         if settings.generateCaption and apiResponse.caption then
                             photo:setRawMetadata("caption", apiResponse.caption)

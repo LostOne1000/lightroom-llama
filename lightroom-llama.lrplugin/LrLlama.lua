@@ -13,6 +13,8 @@ local LrPathUtils   = import 'LrPathUtils'
 local Common = (assert(loadfile(LrPathUtils.child(_PLUGIN.path, "Common.lua"))))()
 -- PromptBuilder for the single-photo system prompt override.
 local PromptBuilder = (assert(loadfile(LrPathUtils.child(_PLUGIN.path, "PromptBuilder.lua"))))()
+-- TitleFormatter for programmatic series-title composition (shared with batch).
+local TitleFormatter = (assert(loadfile(LrPathUtils.child(_PLUGIN.path, "TitleFormatter.lua"))))()
 
 --- Build a client adapter that exposes the interface SinglePhotoController expects.
 --- Common delegates to OllamaClient internally; this adapter maps method names and
@@ -84,6 +86,7 @@ local function main()
         client         = makeClientAdapter(Common),
         common         = Common,
         promptBuilder  = PromptBuilder,
+        titleFormatter = TitleFormatter,
         prefs          = LrPrefs.prefsForPlugin(),
         catalog        = catalog,
         photo          = photo,

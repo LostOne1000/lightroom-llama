@@ -19,6 +19,7 @@ This is an independently maintained fork of [thejoltjoker/lightroom-llama](https
 
 - **AI-Powered Metadata Generation**: Generate titles, captions, and keywords for your photos using local AI models
 - **Batch Processing**: Process multiple photos at once with progress tracking
+- **Series Titles**: Optionally prepend a shared series title to every generated photo title
 - **Visual Interface**: Preview photos and edit generated content before saving
 - **Smart Keyword Organization**: Automatically organizes generated keywords under an "llm" parent keyword
 - **Reset Functionality**: Easily remove generated metadata when needed
@@ -32,12 +33,14 @@ This is an independently maintained fork of [thejoltjoker/lightroom-llama](https
 - Preview the photo thumbnail while editing
 - Customize prompts to get specific results
 - Option to use existing title/caption as a starting point
+- Optional series title with a live final-title preview
 - Real-time status updates during generation
 
 ### Batch Processing
 - Process multiple selected photos simultaneously
 - Progress tracking with detailed status updates
 - Configurable settings for batch operations
+- Optional series title applied to every generated photo title
 - Error handling with retry mechanisms
 - Efficient processing with optimized API calls
 
@@ -89,18 +92,22 @@ For latest instructions on how to install and run Ollama, see [here](https://git
 1. Select a photo in Lightroom
 2. Go to Library > Plug-in Extras > Lightroom Llama...
 3. The plugin will show a dialog with the photo thumbnail and metadata fields
-4. Customize your prompt or use the default
-5. Click "Generate" to create metadata
-6. Review and edit the generated content
-7. Click "Save" to apply the metadata to your photo
+4. Optionally check "Use Series Title" and enter a series title; the final title preview updates as you type
+5. Customize your prompt or use the default
+6. Click "Generate" to create metadata
+7. Review and edit the generated content
+8. Click "Save" to apply the metadata to your photo
 
 #### Batch Processing
 1. Select multiple photos in Lightroom
 2. Go to Library > Plug-in Extras > Batch Process with Llama...
 3. Configure your batch settings
-4. Click "Start Processing" to begin batch generation
-5. Monitor progress in the status window
-6. Review results and save changes
+4. Optionally check "Use series title" and enter a series title applied to every generated photo title
+5. Click "Start Processing" to begin batch generation
+6. Monitor progress in the status window
+7. Review results and save changes
+
+Series title preferences are shared between the single-photo and batch dialogs, and are remembered between sessions. When enabled, the series title is prepended programmatically (separated by an em dash) — the AI model is never asked to reproduce it, and duplicate prefixes are prevented when reprocessing photos.
 
 #### Reset Metadata
 1. Select photos with generated metadata
@@ -119,7 +126,7 @@ The plugin adds three menu items under **Library > Plug-in Extras** and **File >
 
 ### Running Tests
 
-The plugin includes a Busted test suite with 12 specs covering the manifest, API clients, metadata services, prompt building, and more.
+The plugin includes a Busted test suite with 13 specs covering the manifest, API clients, metadata services, prompt building, title composition, and more.
 
 **Prerequisites:**
 

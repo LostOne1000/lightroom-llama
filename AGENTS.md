@@ -22,6 +22,7 @@ The plugin supports single-photo generation, batch generation, and selective res
 | `lightroom-llama.lrplugin/OllamaClient.lua` | Server validation, model discovery, and generation orchestration |
 | `lightroom-llama.lrplugin/ThumbnailService.lua` | Thumbnail export and Base64 encoding |
 | `lightroom-llama.lrplugin/PromptBuilder.lua` | Prompt text and Ollama request payload construction |
+| `lightroom-llama.lrplugin/TitleFormatter.lua` | Optional series-title composition (pure Lua, shared by single-photo and batch) |
 | `lightroom-llama.lrplugin/ResponseValidator.lua` | Ollama envelope parsing and metadata schema validation |
 | `lightroom-llama.lrplugin/MetadataService.lua` | Lightroom metadata and `llm` keyword hierarchy operations |
 | `lightroom-llama.lrplugin/JSON.lua` | Vendored third-party JSON implementation |
@@ -39,6 +40,7 @@ Treat `JSON.lua` as vendored code. Do not reformat or modify it unless the task 
 - Network work and long-running operations must not block Lightroom's UI. Respect existing `LrTasks.startAsyncTask` boundaries.
 - All catalog mutations must occur inside `catalog:withWriteAccessDo(...)`.
 - Generated keywords belong beneath the top-level `llm` keyword. Resetting metadata removes keyword associations from photos, not shared keyword definitions from the catalog.
+- Series titles are composed programmatically via `TitleFormatter`, never requested from the model. The LrPrefs keys `useSeriesTitle` and `seriesTitle` are shared by the single-photo and batch flows; batch-only settings keep the `batch*` prefix.
 - Ollama model discovery uses `GET /api/tags`; generation uses `POST /api/generate`.
 - Generated metadata must remain a JSON object with a string `title`, string `caption`, and an array of non-empty string `keywords`. Keep validation failures explicit and user-readable.
 - Do not introduce uploads or external image services without an explicit requirement. A configured Ollama host is the only intended image-processing destination.

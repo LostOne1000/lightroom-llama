@@ -6,17 +6,25 @@
 --- Inject dependencies via the constructor; each operation returns structured
 --- results ({ok, message}) and mutates the state table in place so that callers
 --- using the same table as an LrBinding property table see live updates.
+---
+--- Series titles: when `deps.titleFormatter` is provided, the controller tracks
+--- the user's series-title state, strips recognized series prefixes from existing
+--- titles sent to the LLM, validates the series title on save, and composes the
+--- final title programmatically before writing metadata. When the dependency is
+--- absent, series behavior is disabled and existing behavior is unchanged.
 
 local controller = {}
 
 --------------------------------------------------------------------------------
 --- Constructor — validate dependencies and return a controller instance.
 ---@param deps table Dependency map:
----   { client, common, promptBuilder, prefs, catalog, photo, statusMessages, writeMetadata }
+---   { client, common, promptBuilder, titleFormatter, prefs, catalog, photo,
+---     statusMessages, writeMetadata }
 ---   - client:      OllamaClient instance (generate, fetchModels, validateServerHost,
 ---                  saveServerAndRefresh, makeModelItems, defaultModel, defaultServerHost)
 ---   - common:      Utility functions { parseKeywordCsv, getLlmKeywordsFromPhoto }
 ---   - promptBuilder: PromptBuilder module with singlePhotoSystemPrompt
+---   - titleFormatter: TitleFormatter module (optional; enables series titles)
 ---   - prefs:       LrPrefs.prefsForPlugin() table for persistence
 ---   - catalog:     LrCatalog active catalog
 ---   - photo:       LrPhoto selected photo
@@ -71,6 +79,10 @@ local function initState(deps, promptBuilder, statusMessages)
     state.serverHost = prefs.ollamaServerHost or client.defaultServerHost
     state.useSystemPrompt = true
 
+    -- Series title state: shared preference between single-photo and batch flows
+    state.useSeriesTitle = prefs.useSeriesTitle and true or false
+    state.seriesTitle    = prefs.seriesTitle or ""
+
     -- Fetch models and populate dropdown items. The adapter may or may not accept
     -- a prefs argument; call it with no args (prefs are internal to the adapter).
     local models = client.fetchModels()
@@ -98,6 +110,9 @@ controller.initState = initState
 --- Call the API to generate metadata for the current photo.
 --- Sets status to working before the call, success/error after.
 --- On failure, preserves existing editable fields (title, caption, keywords).
+--- When series titles are enabled, a recognized series prefix is stripped from
+--- the existing title supplied to the LLM so it is not echoed back into the
+--- generated title.
 ---@param state table Mutable state table (also used as LrBinding property table)
 ---@return table result { ok: bool, message?: string }
 local function generate(deps, state)
@@ -113,10 +128,17 @@ local function generate(deps, state)
     local savedCaption  = state.caption
     local savedKeywords = state.keywords
 
+    -- Exclude a recognized series prefix from existing titles given to the LLM
+    local currentTitle = state.title
+    if deps.titleFormatter and state.useSeriesTitle then
+        currentTitle = deps.titleFormatter.stripSeriesPrefix(
+            state.title, state.seriesTitle, true)
+    end
+
     local apiResponse, apiError = deps.client.generate(
         deps.photo,
         state.prompt,
-        { title = state.title, caption = state.caption },
+        { title = currentTitle, caption = state.caption },
         state.useCurrentData,
         state.useSystemPrompt,
         state.selectedModel,
@@ -183,9 +205,11 @@ controller.saveServer = saveServer
 -- Save Metadata action
 --------------------------------------------------------------------------------
 
---- Validate server host, persist preferences, and write metadata through the
---- injected write function. Returns a structured result so callers (and tests)
---- can distinguish validation failure from successful saves.
+--- Validate server host and series title, persist preferences, and write metadata
+--- through the injected write function. The series title is composed into the
+--- final catalog title programmatically (never via the LLM). Returns a structured
+--- result so callers (and tests) can distinguish validation failures from
+--- successful saves; preferences are persisted only when validation succeeds.
 ---@param state table Mutable state table
 ---@return table result { ok: bool, message?: string, errorKind?: string }
 local function saveMetadata(deps, state)
@@ -199,8 +223,35 @@ local function saveMetadata(deps, state)
         }
     end
 
+    -- Validate the series title when composition is enabled
+    local seriesEnabled = deps.titleFormatter ~= nil
+        and state.useSeriesTitle and true or false
+    local trimmedSeries = ""
+    if seriesEnabled then
+        trimmedSeries = deps.titleFormatter.normalize(state.seriesTitle)
+        if trimmedSeries == "" then
+            return {
+                ok = false,
+                errorKind = "empty_series",
+                message = "A series title is required when 'Use Series Title' is enabled.",
+            }
+        end
+    end
+
     -- Save normalized host to preferences (only when valid)
     deps.prefs.ollamaServerHost = validatedHost
+
+    -- Persist series preferences only after validation succeeds
+    if deps.titleFormatter then
+        deps.prefs.useSeriesTitle = state.useSeriesTitle and true or false
+        deps.prefs.seriesTitle = deps.titleFormatter.normalize(state.seriesTitle)
+    end
+
+    -- Compose the final title with the series prefix when enabled
+    local finalTitle = state.title
+    if seriesEnabled then
+        finalTitle = deps.titleFormatter.compose(state.title, trimmedSeries, true)
+    end
 
     -- Parse keywords using the tested CSV parser
     local keywordList = {}
@@ -210,7 +261,7 @@ local function saveMetadata(deps, state)
 
     -- Execute catalog writes through injected adapter
     deps.writeMetadata(deps.catalog, deps.photo, {
-        title    = state.title,
+        title    = finalTitle,
         caption  = state.caption,
         keywords = keywordList,
     })

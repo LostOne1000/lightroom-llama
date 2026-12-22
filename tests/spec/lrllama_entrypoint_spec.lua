@@ -31,6 +31,13 @@ describe("LrLlama.lua entrypoint", function()
             )
         end)
 
+        it("loads TitleFormatter.lua via loadfile", function()
+            assert.truthy(
+                string.find(source, 'loadfile.*TitleFormatter%.lua'),
+                "Entrypoint must load TitleFormatter.lua"
+            )
+        end)
+
         it("loads LlamaDialog.lua via loadfile", function()
             assert.truthy(
                 string.find(source, 'loadfile.*LlamaDialog%.lua'),
@@ -167,6 +174,13 @@ describe("LrLlama.lua entrypoint", function()
             assert.truthy(
                 string.find(source, "= PromptBuilder"),
                 "Entrypoint must pass promptBuilder to dialog"
+            )
+        end)
+
+        it("passes titleFormatter to dialog", function()
+            assert.truthy(
+                string.find(source, "titleFormatter[[:%s]]*="),
+                "Entrypoint must pass titleFormatter to dialog"
             )
         end)
 

@@ -11,6 +11,9 @@ local LrBinding = import "LrBinding"
 local LrColor   = import "LrColor"
 local LrPathUtils = import 'LrPathUtils'
 
+-- Pure-Lua title composition shared with batch processing.
+local TitleFormatter = (assert(loadfile(LrPathUtils.child(_PLUGIN.path, "TitleFormatter.lua"))))()
+
 --- Map semantic status kinds to Lightroom display colors.
 local STATUS_COLORS = {
     success = LrColor(0.149, 0.616, 0.412), -- green
@@ -21,8 +24,8 @@ local STATUS_COLORS = {
 --------------------------------------------------------------------------------
 --- Build and show the modal dialog.
 ---@param deps table Dependency map:
----   { client, common, promptBuilder, prefs, catalog, photo, thumbnailPath,
----     statusMessages, writeMetadata }
+---   { client, common, promptBuilder, titleFormatter, prefs, catalog, photo,
+---     thumbnailPath, statusMessages, writeMetadata }
 ---   `writeMetadata` wraps catalog:withWriteAccessDo for the save flow.
 --------------------------------------------------------------------------------
 local function show(deps)
@@ -40,6 +43,17 @@ local function show(deps)
             props[k] = v
         end
 
+        -- Live "Final Title" preview: recompute whenever a composing input
+        -- changes, without requiring metadata regeneration.
+        local function recomputeFinalTitle()
+            props.finalTitle = TitleFormatter.compose(
+                props.title, props.seriesTitle, props.useSeriesTitle)
+        end
+        props:addObserver("title", recomputeFinalTitle)
+        props:addObserver("seriesTitle", recomputeFinalTitle)
+        props:addObserver("useSeriesTitle", recomputeFinalTitle)
+        recomputeFinalTitle()
+
         -- Create a view factory
         local f = LrView.osFactory()
 
@@ -56,10 +70,33 @@ local function show(deps)
                 width = 400
             }, f:spacer{ width = 10 }, f:column{
 
-                -- Title field
-                f:column{f:static_text{ title = "Title:" },
+                -- Series title controls
+                f:checkbox{
+                    title = "Use Series Title",
+                    value = LrView.bind("useSeriesTitle")
+                },
+                f:spacer{ height = 5 },
+                f:edit_field{
+                    value = LrView.bind("seriesTitle"),
+                    width = 400,
+                    enabled = LrView.bind("useSeriesTitle")
+                },
+                f:spacer{ height = 10 },
+
+                -- Photo title field
+                f:column{f:static_text{ title = "Photo Title:" },
                     f:spacer{ f:label_spacing{} },
                     f:edit_field{ value = LrView.bind("title"), width = 400 }},
+                f:spacer{ height = 5 },
+
+                -- Final title preview (read-only; composed programmatically)
+                f:column{f:static_text{ title = "Final Title:" },
+                    f:spacer{ f:label_spacing{} },
+                    f:static_text{
+                        title = LrView.bind("finalTitle"),
+                        width = 400,
+                        text_color = LrColor(0.4, 0.4, 0.4)
+                    }},
                 f:spacer{ height = 10 },
 
                 -- Caption field
@@ -166,12 +203,20 @@ local function show(deps)
 
             if not saveResult.ok then
                 -- Validation failure — show error; controller did NOT write prefs/data
-                LrDialogs.message(
-                    "Invalid Server Address",
-                    saveResult.message
-                        .. "\n\nPlease enter it as host:port (e.g., localhost:11434 or 192.168.1.10:11434).",
-                    "warning"
-                )
+                if saveResult.errorKind == "empty_series" then
+                    LrDialogs.message(
+                        "Series Title Required",
+                        saveResult.message,
+                        "warning"
+                    )
+                else
+                    LrDialogs.message(
+                        "Invalid Server Address",
+                        saveResult.message
+                            .. "\n\nPlease enter it as host:port (e.g., localhost:11434 or 192.168.1.10:11434).",
+                        "warning"
+                    )
+                end
             else
                 LrDialogs.message(
                     "Metadata Saved",

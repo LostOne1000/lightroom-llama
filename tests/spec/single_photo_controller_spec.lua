@@ -1,7 +1,9 @@
 --- single_photo_controller_spec.lua — Unit tests for SinglePhotoController.
---- Covers initial state, generate success/failure, save server, save metadata.
+--- Covers initial state, generate success/failure, save server, save metadata,
+--- and optional series-title composition.
 
 local path = PLUGIN_PATH
+local TitleFormatter = assert(loadfile(path .. "TitleFormatter.lua"))()
 
 --------------------------------------------------------------------------------
 --- Helper: build fresh fake dependencies each test.
@@ -525,6 +527,318 @@ describe("SinglePhotoController", function()
             assert.are_same("invalid_server", result.errorKind)
             assert.is_not_nil(result.message)
             assert.is_false(writeCalled)
+        end)
+
+    end)
+
+    ---------------------------------------------------------------
+    -- H. SERIES TITLE STATE
+    ---------------------------------------------------------------
+    describe("series title — initial state", function()
+
+        it("loads series preferences into state", function()
+            local f = makeFakes()
+            buildClient(f)
+            local prefs = { useSeriesTitle = true, seriesTitle = "Pedestrian Hours" }
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = prefs, photo = f, catalog = {},
+                titleFormatter = TitleFormatter
+            })
+            local state = ctrl.initState()
+            assert.is_true(state.useSeriesTitle)
+            assert.are_same("Pedestrian Hours", state.seriesTitle)
+        end)
+
+        it("defaults series state when preferences are missing", function()
+            local f = makeFakes()
+            buildClient(f)
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = {}, photo = f, catalog = {},
+                titleFormatter = TitleFormatter
+            })
+            local state = ctrl.initState()
+            assert.is_false(state.useSeriesTitle)
+            assert.are_same("", state.seriesTitle)
+        end)
+
+    end)
+
+    ---------------------------------------------------------------
+    -- I. SERIES TITLE — GENERATE
+    ---------------------------------------------------------------
+    describe("series title — generate", function()
+
+        it("strips a recognized series prefix from the current title given to the LLM", function()
+            local f = makeFakes()
+            buildClient(f)
+            f.generate_response = { title = "T", caption = "C", keywords = {} }
+            local prefs = { useSeriesTitle = true, seriesTitle = "Pedestrian Hours" }
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = prefs, photo = f, catalog = {},
+                titleFormatter = TitleFormatter
+            })
+            local state = ctrl.initState()
+            state.title = "Pedestrian Hours — A fleeting moment"
+            state.useCurrentData = true
+
+            ctrl.generate(state)
+            assert.are_same("A fleeting moment", f.generate_calls[1].currentData.title)
+        end)
+
+        it("preserves unrecognized prefixes in the current title", function()
+            local f = makeFakes()
+            buildClient(f)
+            f.generate_response = { title = "T", caption = "C", keywords = {} }
+            local prefs = { useSeriesTitle = true, seriesTitle = "Pedestrian Hours" }
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = prefs, photo = f, catalog = {},
+                titleFormatter = TitleFormatter
+            })
+            local state = ctrl.initState()
+            state.title = "Other Series — A fleeting moment"
+            state.useCurrentData = true
+
+            ctrl.generate(state)
+            assert.are_same("Other Series — A fleeting moment",
+                f.generate_calls[1].currentData.title)
+        end)
+
+        it("passes the current title unchanged when series is disabled", function()
+            local f = makeFakes()
+            buildClient(f)
+            f.generate_response = { title = "T", caption = "C", keywords = {} }
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = {}, photo = f, catalog = {},
+                titleFormatter = TitleFormatter
+            })
+            local state = ctrl.initState()
+            state.title = "Pedestrian Hours — A fleeting moment"
+            state.useCurrentData = true
+
+            ctrl.generate(state)
+            assert.are_same("Pedestrian Hours — A fleeting moment",
+                f.generate_calls[1].currentData.title)
+        end)
+
+        it("keeps the generated title free of the series prefix in state", function()
+            local f = makeFakes()
+            buildClient(f)
+            f.generate_response = { title = "A fleeting moment", caption = "C", keywords = {} }
+            local prefs = { useSeriesTitle = true, seriesTitle = "Pedestrian Hours" }
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = prefs, photo = f, catalog = {},
+                titleFormatter = TitleFormatter
+            })
+            local state = ctrl.initState()
+
+            ctrl.generate(state)
+            assert.are_same("A fleeting moment", state.title)
+        end)
+
+    end)
+
+    ---------------------------------------------------------------
+    -- J. SERIES TITLE — SAVE METADATA
+    ---------------------------------------------------------------
+    describe("series title — saveMetadata", function()
+
+        it("composes the final title with the series prefix", function()
+            local f = makeFakes()
+            buildClient(f)
+            local prefs = {}
+            local written = nil
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = prefs, photo = f, catalog = {},
+                titleFormatter = TitleFormatter,
+                writeMetadata = function(catalog, photo, meta) written = meta end,
+            })
+            local state = ctrl.initState()
+            state.useSeriesTitle = true
+            state.seriesTitle = "Pedestrian Hours"
+            state.title = "A fleeting moment"
+
+            ctrl.saveMetadata(state)
+            assert.are_same("Pedestrian Hours — A fleeting moment", written.title)
+        end)
+
+        it("trims whitespace around the series title before composing", function()
+            local f = makeFakes()
+            buildClient(f)
+            local written = nil
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = {}, photo = f, catalog = {},
+                titleFormatter = TitleFormatter,
+                writeMetadata = function(catalog, photo, meta) written = meta end,
+            })
+            local state = ctrl.initState()
+            state.useSeriesTitle = true
+            state.seriesTitle = "  Pedestrian Hours  "
+            state.title = "A fleeting moment"
+
+            ctrl.saveMetadata(state)
+            assert.are_same("Pedestrian Hours — A fleeting moment", written.title)
+        end)
+
+        it("does not duplicate the prefix when the title already carries it", function()
+            local f = makeFakes()
+            buildClient(f)
+            local written = nil
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = {}, photo = f, catalog = {},
+                titleFormatter = TitleFormatter,
+                writeMetadata = function(catalog, photo, meta) written = meta end,
+            })
+            local state = ctrl.initState()
+            state.useSeriesTitle = true
+            state.seriesTitle = "Pedestrian Hours"
+            state.title = "Pedestrian Hours — A fleeting moment"
+
+            ctrl.saveMetadata(state)
+            assert.are_same("Pedestrian Hours — A fleeting moment", written.title)
+        end)
+
+        it("writes the title unchanged when series is disabled", function()
+            local f = makeFakes()
+            buildClient(f)
+            local written = nil
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = {}, photo = f, catalog = {},
+                titleFormatter = TitleFormatter,
+                writeMetadata = function(catalog, photo, meta) written = meta end,
+            })
+            local state = ctrl.initState()
+            state.title = "A fleeting moment"
+
+            ctrl.saveMetadata(state)
+            assert.are_same("A fleeting moment", written.title)
+        end)
+
+        it("ignores series state when titleFormatter is absent", function()
+            local f = makeFakes()
+            buildClient(f)
+            local prefs = {}
+            local written = nil
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = prefs, photo = f, catalog = {},
+                writeMetadata = function(catalog, photo, meta) written = meta end,
+            })
+            local state = ctrl.initState()
+            state.useSeriesTitle = true
+            state.seriesTitle = "Pedestrian Hours"
+            state.title = "A fleeting moment"
+
+            local result = ctrl.saveMetadata(state)
+            assert.is_true(result.ok)
+            assert.are_same("A fleeting moment", written.title)
+            assert.is_nil(prefs.useSeriesTitle)
+            assert.is_nil(prefs.seriesTitle)
+        end)
+
+    end)
+
+    ---------------------------------------------------------------
+    -- K. SERIES TITLE — VALIDATION AND PERSISTENCE
+    ---------------------------------------------------------------
+    describe("series title — saveMetadata validation", function()
+
+        it("rejects an empty series title when enabled", function()
+            local f = makeFakes()
+            buildClient(f)
+            local prefs = {}
+            local writeCalled = false
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = prefs, photo = f, catalog = {},
+                titleFormatter = TitleFormatter,
+                writeMetadata = function() writeCalled = true end,
+            })
+            local state = ctrl.initState()
+            state.useSeriesTitle = true
+            state.seriesTitle = ""
+
+            local result = ctrl.saveMetadata(state)
+            assert.is_false(result.ok)
+            assert.are_same("empty_series", result.errorKind)
+            assert.is_false(writeCalled)
+            assert.is_nil(prefs.ollamaServerHost)
+            assert.is_nil(prefs.useSeriesTitle)
+        end)
+
+        it("rejects a whitespace-only series title when enabled", function()
+            local f = makeFakes()
+            buildClient(f)
+            local prefs = {}
+            local writeCalled = false
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = prefs, photo = f, catalog = {},
+                titleFormatter = TitleFormatter,
+                writeMetadata = function() writeCalled = true end,
+            })
+            local state = ctrl.initState()
+            state.useSeriesTitle = true
+            state.seriesTitle = "   "
+
+            local result = ctrl.saveMetadata(state)
+            assert.is_false(result.ok)
+            assert.are_same("empty_series", result.errorKind)
+            assert.is_false(writeCalled)
+        end)
+
+        it("persists series preferences only on successful save", function()
+            local f = makeFakes()
+            buildClient(f)
+            local prefs = {}
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = prefs, photo = f, catalog = {},
+                titleFormatter = TitleFormatter,
+                writeMetadata = function() end,
+            })
+            local state = ctrl.initState()
+            state.useSeriesTitle = true
+            state.seriesTitle = "  Pedestrian Hours  "
+
+            ctrl.saveMetadata(state)
+            assert.is_true(prefs.useSeriesTitle)
+            assert.are_same("Pedestrian Hours", prefs.seriesTitle)
+        end)
+
+        it("persists disabled series state on successful save", function()
+            local f = makeFakes()
+            buildClient(f)
+            local prefs = { useSeriesTitle = true, seriesTitle = "Old" }
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = prefs, photo = f, catalog = {},
+                titleFormatter = TitleFormatter,
+                writeMetadata = function() end,
+            })
+            local state = ctrl.initState()
+            state.useSeriesTitle = false
+
+            ctrl.saveMetadata(state)
+            assert.is_false(prefs.useSeriesTitle)
+            assert.are_same("Old", prefs.seriesTitle)
+        end)
+
+        it("leaves preferences untouched when server validation fails", function()
+            local f = makeFakes()
+            buildClient(f)
+            f.validateServerHost_ok = false
+            f.validateServerHost_result = "must be host:port"
+            local prefs = {}
+            local ctrl = Controller.new({
+                client = f, common = f, prefs = prefs, photo = f, catalog = {},
+                titleFormatter = TitleFormatter,
+                writeMetadata = function() end,
+            })
+            local state = ctrl.initState()
+            state.serverHost = "bad"
+            state.useSeriesTitle = true
+            state.seriesTitle = "Pedestrian Hours"
+
+            local result = ctrl.saveMetadata(state)
+            assert.is_false(result.ok)
+            assert.are_same("invalid_server", result.errorKind)
+            assert.is_nil(prefs.useSeriesTitle)
+            assert.is_nil(prefs.seriesTitle)
         end)
 
     end)
